@@ -1,10 +1,10 @@
-import os, time, threading, json, copy
+import os, time, threading, json
 from concurrent.futures import ThreadPoolExecutor
 import httpx
 from db import *
 import market as m
 from paper import *
-from ai import decide, MODEL
+from ai import decide, market_input, MODEL
 
 pool=ThreadPoolExecutor(5)
 alerts=ThreadPoolExecutor(1)
@@ -169,7 +169,8 @@ def run(c):
             live=all(valid(qs.get(s),t) for s in m.symbols[:2])
             bars=all(not state["market"][s]["delayed"] and state["market"][s]["last"]["1"]["time"]==t//60*60-60
                      for s in m.symbols[:2]) and t>=op+60
-            ready=active and t<cl-900 and live and bars and bool(os.getenv("OPENAI_API_KEY"))
+            trading=active and t<cl-900 and not offline
+            ready=trading and live and bars and bool(os.getenv("OPENAI_API_KEY"))
             state.update(ready=bool(ready),close=cl,phase="通常" if active else "プレ" if collect else "時間外")
             if a:
                 if first:
@@ -230,13 +231,12 @@ def run(c):
                     notify("稼働開始")
                     dirty=True
                 o=a.get("order")
-                trading=active and t<cl-900 and live and all(not state["market"][s]["delayed"] for s in m.symbols[:2])
                 if o and o["reason"]=="AI" and (not trading or ns-o["created"]>=30*10**9):
                     cancel(a,log,"期限切れ" if trading else "市場・データ制限")
                 if active and t>=cl-900 and a["qty"]:
                     order(a,"CASH",0,"引け前決済",ns,log)
                 if active and not live and a["status"]=="稼働中":
-                    fault("気配遅延・通常注文停止")
+                    fault("気配遅延・新規判断待機")
                 for q in updates:
                     if active and valid(q,t) and q["received"]>=op*10**9:
                         tick(a,q,t,ns,log,trading)
@@ -277,20 +277,28 @@ def run(c):
                     elif reason!="状態変更":
                         fault(reason,False)
                     checks.append(("AI API",reason not in ("","状態変更"),3,reason))
-                    record.update(answer=p,usage=usage,seconds=elapsed,reason=reason or "採用")
+                    outcome=reason or ("見送り" if p["target"]=="CASH" and not a["qty"] else "採用")
+                    record.update(answer=p,usage=usage,seconds=elapsed,reason=outcome)
                     log("decision",record)
                     state["decisions"]=[dict(answer=p,time=t,reason=record["reason"]),*state.get("decisions",[])][:5]
                     a["next"]=t+(60 if reason else int(p["next_check_seconds"])) if variable else t//60*60+60
                     pending=None
                 if can and not pending and t>=a["next"] and (variable or a.get("minute")!=t//60):
                     changes=[x["change"] for s,x in state["market"].items() if s not in m.symbols[:2] and not x["delayed"] and x["change"]!=None]
-                    data=copy.deepcopy(dict(**{k:v for k,v in a.items() if k not in ("inflight","run")},
-                        time=t,market=state["market"],quotes=qs,remaining=cl-t,
+                    data=dict(**{k:a.get(k) for k in ("initial","value","cash","symbol","qty","avg","high","low",
+                                                    "realized","unrealized","take","stop","drawdown","count","streak")},
+                        settings={k:cfg[k] for k in ("cap","fee","slip","mode")},
+                        time=t,market=market_input(state["market"],m.symbols[:2]),
+                        quotes={s:{k:qs[s][k] for k in ("bid","ask","bn","an","time")} for s in m.symbols[:2]},
+                        remaining=cl-t,
                         held=t-a["entry"] if a["qty"] else 0,breadth=sum(x>0 for x in changes)/len(changes) if changes else None,
-                        news=[e for e in state.get("news",[]) if t-86400<=e["published"]<=t][:10],
+                        news=[{k:e[k] for k in ("title","published","seen") if k in e}
+                              for e in state.get("news",[]) if t-86400<=e["published"]<=t][:10],
                         events=[e for e in state.get("events",[]) if e["day"]==day],
-                        decisions=state.get("decisions",[]),fills=state.get("fills",[])))
-                    a.update(minute=t//60,inflight=dict(input=data,started=time.time(),version=a["version"],model=MODEL,prompt=1))
+                        decisions=state.get("decisions",[]),
+                        fills=[{k:f[k] for k in ("time","symbol","side","qty","price","fee","profit","reason")}
+                               for f in state.get("fills",[])])
+                    a.update(minute=t//60,inflight=dict(input=data,started=time.time(),version=a["version"],model=MODEL,prompt=2))
                     pending=pool.submit(decide,data)
                     dirty=True
                 closed=a.get("closed")==a.get("day") and bool(a.get("day"))
