@@ -132,7 +132,12 @@ def run(c):
                             data=sorted(news,key=lambda e:e["published"],reverse=True)
                         state[kind]=data
                         state[kind+"Time"]=t
-                    except Exception:
+                    except Exception as exc:
+                        if (kind=="events" and isinstance(exc,httpx.HTTPStatusError)
+                                and exc.response.status_code==403
+                                and "You don't have access to this resource" in exc.response.text):
+                            incidents.pop(label,None)
+                            continue
                         fault(label,False)
                         checks.append((label,True,2,None))
                     else:
