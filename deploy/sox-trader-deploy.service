@@ -1,0 +1,11 @@
+[Unit]
+Description=Deploy the verified SOX Trader main commit
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+StateDirectory=sox-trader-deploy
+StateDirectoryMode=0700
+ExecStart=/usr/local/sbin/sox-trader-update /home/koha/SOX_Trader sox_trader

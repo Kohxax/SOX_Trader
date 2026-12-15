@@ -1,0 +1,36 @@
+name: Verify deployment
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      POSTGRES_PASSWORD: ci-only
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Build and start
+        run: docker compose up --build --wait --wait-timeout 120
+      - name: Check web and API
+        run: |
+          for path in / /api/state; do
+            curl --fail --silent --show-error --retry 15 --retry-all-errors \
+              --retry-delay 2 --max-time 5 --output /dev/null "http://127.0.0.1:8080$path"
+          done
+          docker compose ps --services --status running | grep -Fx engine
+      - name: Show service logs on failure
+        if: failure()
+        run: docker compose logs --tail 100

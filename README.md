@@ -11,6 +11,22 @@ SOXL / SOXS 専用のペーパートレード。実口座への注文経路は�
 5. .env に OPEND_HOST=172.29.77.1、OPENAI_API_KEY、米国経済カレンダーの利用権限がある FINNHUB_KEY、必要に応じて DISCORD_WEBHOOK を設定します。ニュースは Google ニュース RSS。INPUT_PER_M と OUTPUT_PER_M は gpt-6-luna の百万トークン当たりの入出力 USD 単価。未設定や使用量不明の場合は費用未集計です。`docker compose up -d engine` で反映します。
 6. 概要の「開始」で「待機中」になります。通常市場で両銘柄の気配と確定足が揃い、引けまで15分超あるときに自動で稼働します。稼働中は翌営業日も継続します。元本・為替を変える場合は全決済停止後に新規運用します。
 
+## 自動デプロイ
+
+`main` に push すると、GitHub Actions が Docker Compose でビルドし、Web と API の応答を確認します。VM は約2分おきに `main` を確認し、同じコミットの検証が成功していれば更新します。VM の `.env` と PostgreSQL ボリュームを使い続け、起動確認に失敗した場合は直前の構成とイメージに戻します。
+
+既存の `/home/koha/SOX_Trader` と Compose プロジェクト `sox_trader` を使う VM で、リポジトリルートから初回のみ実行します。
+
+```bash
+sudo install -m 0755 deploy/update.sh /usr/local/sbin/sox-trader-update
+sudo install -m 0644 deploy/sox-trader-deploy.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl start sox-trader-deploy.service
+sudo journalctl -u sox-trader-deploy.service -n 30 --no-pager
+```
+
+`Deployed` と対象コミットを確認したら `sudo systemctl enable --now sox-trader-deploy.timer` で自動更新を有効にします。失敗したコミットを再試行するには、GitHub Actions で検証を再実行します。
+
 ## 停止と復旧
 
 一時停止中は保護決済を継続します。計画停止時は「全決済停止」を選び、保有ゼロと停止表示を確認してから `docker compose stop`。未決済ではエンジンを動かしたまま接続を復旧してください。画面だけ止める場合は `docker compose stop web api`。
