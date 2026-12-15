@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import {createChart,CandlestickSeries,HistogramSeries,LineSeries} from 'lightweight-charts'
-const props=defineProps<{rows:any[],curve?:boolean}>()
+import {createChart,createSeriesMarkers,CandlestickSeries,HistogramSeries,LineSeries,type SeriesMarker,type UTCTimestamp} from 'lightweight-charts'
+const props=defineProps<{rows:any[],curve?:boolean,trades?:{time:number,side:'買'|'売'}[]}>()
 const el=ref<HTMLElement>()
 let chart:any
 function draw(){
@@ -10,7 +10,16 @@ function draw(){
   const data=[...new Map(props.rows.map(p=>[p.time,p])).values()]
   if(!props.curve){
     const upColor='#60dfb2',downColor='#ff8592'
-    chart.addSeries(CandlestickSeries,{upColor,downColor,wickUpColor:upColor,wickDownColor:downColor,borderVisible:false}).setData(data)
+    const candles=chart.addSeries(CandlestickSeries,{upColor,downColor,wickUpColor:upColor,wickDownColor:downColor,borderVisible:false})
+    candles.setData(data)
+    if(props.trades?.length){
+      createSeriesMarkers(candles,props.trades.map<SeriesMarker<UTCTimestamp>>(({time,side})=>({
+        time:time as UTCTimestamp,
+        ...(side==='買'
+          ? {position:'belowBar',shape:'arrowUp',color:upColor,text:'BUY'}
+          : {position:'aboveBar',shape:'arrowDown',color:downColor,text:'SELL'})
+      })))
+    }
     const volume=chart.addSeries(HistogramSeries,{priceScaleId:'vol',priceFormat:{type:'volume'}})
     volume.priceScale().applyOptions({scaleMargins:{top:.83,bottom:0}})
     volume.setData(data.map(p=>({time:p.time,value:p.volume,color:(p.close>=p.open?upColor:downColor)+'66'})))

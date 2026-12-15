@@ -1,4 +1,6 @@
 import asyncio
+from bisect import bisect_right
+from datetime import timedelta
 from statistics import mean, stdev
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Query
 from db import *
@@ -6,13 +8,31 @@ from db import *
 app = FastAPI(on_startup=[init])
 
 @app.get("/api/bars/{symbol}/{period}")
-def candles(symbol:str,period:str):
-    from market import symbols
+def candles(symbol:str,period:str,include_trades:bool=False):
+    from market import local, symbols
     if symbol not in symbols or period not in ("1","5","15","60","D"):
-        return []
+        return dict(rows=[],trades=[]) if include_trades else []
     with db.connect() as c:
-        return c.scalar(text("select data from snapshot where id=:i"),
+        rows = c.scalar(text("select data from snapshot where id=:i"),
             dict(i=100*symbols.index(symbol)+(90 if period=="D" else int(period))+10)) or []
+        if not include_trades:
+            return rows
+        if not rows:
+            return dict(rows=[],trades=[])
+
+        times = [row["time"] for row in rows]
+        daily = period == "D"
+        seconds = 0 if daily else int(period)*60
+        end = int((local(times[-1])+timedelta(days=1)).timestamp()) if daily else times[-1]+seconds
+        fills = c.execute(text("""select ts,data->>'side' from journal
+            where kind='fill' and data->>'symbol'=:symbol and ts>=:start and ts<:end"""),
+            dict(symbol=symbol,start=times[0],end=end))
+        trades = set()
+        for ts,side in fills:
+            bar = times[bisect_right(times,ts)-1]
+            if (local(ts).date() == local(bar).date() if daily else ts < bar+seconds):
+                trades.add((bar,side))
+        return dict(rows=rows,trades=[dict(time=t,side=side) for t,side in sorted(trades)])
 
 class Command(BaseModel):
     action: Literal["新規運用","保存","開始","一時停止","全決済停止"]
