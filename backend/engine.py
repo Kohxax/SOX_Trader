@@ -10,6 +10,23 @@ pool=ThreadPoolExecutor(5)
 alerts=ThreadPoolExecutor(1)
 notifications=False
 failure=None
+incidents={}
+opend="OpenD 接続障害"
+engine="異常停止・復旧待ち"
+balance_error="残高不整合"
+
+def incident(key,failed,t,notify,*,count=1,delay=0,reason=None):
+    if not failed:
+        old=incidents.pop(key,None)
+        if old and old["sent"]:
+            notify(f'🟢 復旧 {key}（障害時間 {t-old["start"]}秒）')
+        return
+    item=incidents.setdefault(key,dict(start=t,count=0,sent=False))
+    item["count"]+=1
+    elapsed=t-item["start"]
+    if not item["sent"] and item["count"]>=count and elapsed>=delay:
+        detail=f'（{count}回連続失敗）' if count>1 else f'（{elapsed}秒継続）' if delay else ""
+        item["sent"]=notify(f'🔴 {reason or key}{detail}')
 
 def send(message,run):
     try:
@@ -49,7 +66,7 @@ def run(c):
                 balance-=D(f["fee"])
                 position+=size
             if position!=a["qty"] or balance!=D(a["cash"]):
-                raise RuntimeError("残高不整合")
+                raise RuntimeError(balance_error)
     state.update(quotes={},ready=False)
     restart=time.time_ns()
     jobs={}
@@ -66,6 +83,7 @@ def run(c):
         active=op<=t<cl
         collect=op-19800<=t<cl
         notices=[]
+        checks=[]
         dirty=state.get("time")!=t or first
         with c.begin():
             def log(kind,data):
@@ -77,27 +95,33 @@ def run(c):
                     notify(f'{data["reason"]} {data["symbol"]} {data["side"]} {data["qty"]}株 @ ${data["price"]:.2f} 実現 ${data["profit"]:+.2f}')
                 if kind=="error":
                     state["error"]=dict(data,time=t)
-                    notify(data["message"])
 
             def notify(label):
                 if a and a["settings"]["notify"]:
                     value=equity(a)
                     pnl=value-D(a["initial"])
                     notices.append((f'{label} ｜ 資産 ${value:.2f} {a["symbol"] or "現金"} {a["qty"]}株 損益 ${pnl:+.2f} ({100*pnl/D(a["initial"]):+.2f}%)',a["run"]))
+                    return True
+                return False
 
-            def fault(msg):
+            def fault(msg,immediate=True):
                 if t>=retry.get(msg,0):
                     log("error",dict(message=msg))
+                    if immediate:
+                        notify(msg)
                     retry[msg]=t+300
 
             if failure:
-                fault(failure)
-                failure=None
+                fault(failure,False)
 
+            offline=m.disconnected.is_set()
+            if offline:
+                fault(opend,False)
             while not m.faults.empty():
                 fault(m.faults.get())
             for kind,func in (("news",m.headlines),("events",m.events)):
                 if kind in jobs and jobs[kind].done():
+                    label="ニュース取得障害" if kind=="news" else "経済予定取得障害"
                     try:
                         data=jobs.pop(kind).result()
                         if kind=="news":
@@ -109,7 +133,10 @@ def run(c):
                         state[kind]=data
                         state[kind+"Time"]=t
                     except Exception:
-                        fault("ニュース取得障害" if kind=="news" else "経済予定取得障害")
+                        fault(label,False)
+                        checks.append((label,True,2,None))
+                    else:
+                        checks.append((label,False,2,None))
                 if collect and kind not in jobs and t>=last.get(kind,0):
                     jobs[kind]=pool.submit(func,t)
                     last[kind]=t+600
@@ -243,7 +270,8 @@ def run(c):
                         if p["allocation"]!="維持":
                             order(a,p["target"],p["allocation"],"AI",time.time_ns(),log,p)
                     elif reason!="状態変更":
-                        fault(reason)
+                        fault(reason,False)
+                    checks.append(("AI API",reason not in ("","状態変更"),3,reason))
                     record.update(answer=p,usage=usage,seconds=elapsed,reason=reason or "採用")
                     log("decision",record)
                     state["decisions"]=[dict(answer=p,time=t,reason=record["reason"]),*state.get("decisions",[])][:5]
@@ -269,6 +297,13 @@ def run(c):
                     a.update(marker=marker,marked=v)
             if dirty:
                 c.execute(text("insert into snapshot values(1,cast(:v as jsonb)) on conflict(id) do update set data=excluded.data"),dict(v=encode(state)))
+        if failure:
+            incident(engine,False,t,notify)
+            incident(balance_error,False,t,notify)
+            failure=None
+        incident(opend,offline,t,notify,delay=300)
+        for key,failed,count,reason in checks:
+            incident(key,failed,t,notify,count=count,reason=reason)
         for args in notices:
             alerts.submit(send,*args)
         first=False
@@ -290,8 +325,12 @@ if __name__=="__main__":
                 finally:
                     c.invalidate()
         except Exception as exc:
-            failure="残高不整合" if str(exc)=="残高不整合" else "異常停止・復旧待ち"
+            failure=balance_error if str(exc)==balance_error else engine
             print("エンジン停止",type(exc).__name__,flush=True)
-            if os.getenv("DISCORD_WEBHOOK") and notifications:
-                alerts.submit(send,"異常停止・復旧待ち",0)
+            def notify_stop(label):
+                if os.getenv("DISCORD_WEBHOOK") and notifications:
+                    alerts.submit(send,label,0)
+                    return True
+                return False
+            incident(failure,True,int(time.time()),notify_stop,delay=0 if failure==balance_error else 60)
             time.sleep(30)

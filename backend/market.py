@@ -13,6 +13,7 @@ symbols="SOXL SOXS SOXX SMH QQQ SPY NVDA AMD AVGO TSM MU ASML INTC".split()
 quotes=queue.Queue()
 frames={}
 faults=queue.Queue()
+disconnected=threading.Event()
 
 def local(t):
     return datetime.fromtimestamp(t,ET)
@@ -91,6 +92,7 @@ def collect():
                         raise ValueError()
                     for s in group:
                         ctx.subscribe(["US."+s],[kinds["1"],kinds["D"]],extended_time=True)
+            disconnected.clear()
             while True:
                 now=int(time.time())
                 op,cl=session(local(now).date().isoformat())
@@ -105,7 +107,7 @@ def collect():
                                     faults.put("足取得失敗")
                 time.sleep(max(2,61-time.time()%60))
         except Exception:
-            faults.put("OpenD 接続障害")
+            disconnected.set()
             time.sleep(15)
         finally:
             if ctx:
