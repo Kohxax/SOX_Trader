@@ -12,8 +12,8 @@ onUnmounted(()=>stop?.())
 <div class="shell"><nav :class="{show}"><NuxtLink v-for="[path,label,icon] in links" :key="path" :to="path" @click="show=false"><component :is="icon" :size="20"/>{{label}}</NuxtLink></nav>
 <main><div class="row title"><h1>{{links.find(l=>l[0]===route.path)?.[1]}}</h1>
 <template v-if="route.path==='/'">
-<v-btn color="primary" :disabled="!d.online||!d.s.ready||!d.a.run||['稼働中','未決済'].includes(d.a.status)" @click="d.control('開始')"><Play/>開始</v-btn>
-<v-btn :disabled="!d.online||d.a.status!=='稼働中'" @click="d.control('一時停止')"><Pause/>一時停止</v-btn>
+<v-btn color="primary" :disabled="!d.online||!d.a.run||!['停止','一時停止'].includes(d.a.status)" @click="d.control('開始')"><Play/>開始</v-btn>
+<v-btn :disabled="!d.online||!['待機中','稼働中'].includes(d.a.status)" @click="d.control('一時停止')"><Pause/>一時停止</v-btn>
 <v-btn variant="outlined" :disabled="!d.online||!d.a.run" @click="d.control('全決済停止')"><Square/>全決済停止</v-btn></template></div>
 <p v-if="d.problem||d.s.message" class="down">{{d.problem||d.s.message}}</p>
 <p v-if="d.s.error && d.now-d.s.error.time<300" class="down">{{et(d.s.error.time)}}　{{d.s.error.message}}</p>

@@ -176,9 +176,8 @@ def run(c):
                         a.update(settings=cfg,next=t)
                         log("settings",cfg)
                         result=""
-                    if action=="開始" and ready and a["status"]!="未決済":
-                        a.update(status="稼働中",next=t)
-                        notify("稼働開始")
+                    if action=="開始" and a["status"] in ("停止","一時停止"):
+                        a["status"]="待機中"
                         result=""
                     if action=="一時停止" and a["status"]!="未決済":
                         if a.get("order") and a["order"]["reason"]=="AI":
@@ -194,6 +193,10 @@ def run(c):
                 c.execute(text("delete from commands where id=:i"),dict(i=i))
                 dirty=True
             if a:
+                if ready and a["status"]=="待機中":
+                    a.update(status="稼働中",next=t)
+                    notify("稼働開始")
+                    dirty=True
                 o=a.get("order")
                 trading=active and t<cl-900 and live and all(not state["market"][s]["delayed"] for s in m.symbols[:2])
                 if o and o["reason"]=="AI" and (not trading or ns-o["created"]>=30*10**9):
