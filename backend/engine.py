@@ -285,20 +285,16 @@ def run(c):
                     pending=None
                 if can and not pending and t>=a["next"] and (variable or a.get("minute")!=t//60):
                     changes=[x["change"] for s,x in state["market"].items() if s not in m.symbols[:2] and not x["delayed"] and x["change"]!=None]
-                    data=dict(**{k:a.get(k) for k in ("initial","value","cash","symbol","qty","avg","high","low",
-                                                    "realized","unrealized","take","stop","drawdown","count","streak")},
+                    data=dict(**{k:a.get(k) for k in ("value","cash","symbol","qty","avg","take","stop")},
                         settings={k:cfg[k] for k in ("cap","fee","slip","mode")},
                         time=t,market=market_input(state["market"],m.symbols[:2]),
                         quotes={s:{k:qs[s][k] for k in ("bid","ask","bn","an","time")} for s in m.symbols[:2]},
                         remaining=cl-t,
                         held=t-a["entry"] if a["qty"] else 0,breadth=sum(x>0 for x in changes)/len(changes) if changes else None,
                         news=[{k:e[k] for k in ("title","published","seen") if k in e}
-                              for e in state.get("news",[]) if t-86400<=e["published"]<=t][:10],
-                        events=[e for e in state.get("events",[]) if e["day"]==day],
-                        decisions=state.get("decisions",[]),
-                        fills=[{k:f[k] for k in ("time","symbol","side","qty","price","fee","profit","reason")}
-                               for f in state.get("fills",[])])
-                    a.update(minute=t//60,inflight=dict(input=data,started=time.time(),version=a["version"],model=MODEL,prompt=2))
+                              for e in state.get("news",[]) if t-86400<=e["published"]<=t][:5],
+                        events=[e for e in state.get("events",[]) if e["day"]==day])
+                    a.update(minute=t//60,inflight=dict(input=data,started=time.time(),version=a["version"],model=MODEL,prompt=3))
                     pending=pool.submit(decide,data)
                     dirty=True
                 closed=a.get("closed")==a.get("day") and bool(a.get("day"))
