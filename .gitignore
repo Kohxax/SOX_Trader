@@ -1,0 +1,9 @@
+.env
+*.dump
+.venv/
+__pycache__/
+.nuxt/
+.output/
+node_modules/
+DESIGN.md
+demo.html

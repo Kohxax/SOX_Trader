@@ -1,0 +1,52 @@
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+      POSTGRES_DB: sox
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d sox"]
+      interval: 5s
+      retries: 15
+  api:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@db/sox
+    command: uvicorn api:app --host 0.0.0.0
+  engine:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@db/sox
+      OPEND_HOST: ${OPEND_HOST:-}
+      FINNHUB_KEY: ${FINNHUB_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      INPUT_PER_M: ${INPUT_PER_M:-}
+      OUTPUT_PER_M: ${OUTPUT_PER_M:-}
+      DISCORD_WEBHOOK: ${DISCORD_WEBHOOK:-}
+    command: python engine.py
+    networks: [default, quotes]
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      - "${LAN_IP:-127.0.0.1}:8080:80"
+networks:
+  quotes:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.29.77.0/28
+          gateway: 172.29.77.1
+volumes:
+  data:
